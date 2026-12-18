@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <base target="_top">
+    <meta charset="utf-8">
+    <style>
+      body { color: #202124; font: 14px system-ui, sans-serif; margin: 16px; }
+      fieldset { border: 0; margin: 0; min-width: 0; padding: 0; }
+      label { display: block; font-weight: 600; margin-bottom: 4px; }
+      input, select, button { box-sizing: border-box; font: inherit; padding: 7px 10px; }
+      input, select { border: 1px solid #747775; border-radius: 4px; width: 100%; }
+      .field { margin-bottom: 12px; }
+      .actions { display: flex; gap: 8px; justify-content: flex-end; }
+      button { background: white; border: 1px solid #747775; border-radius: 4px; }
+      button[type="submit"] { background: #0b57d0; border-color: #0b57d0; color: white; }
+      button:disabled { opacity: 0.65; }
+      #status { min-height: 1.5em; }
+    </style>
+  </head>
+  <body>
+    <form id="import-form">
+      <fieldset id="filters">
+        <div class="field">
+          <label for="mode">Import period</label>
+          <select id="mode">
+            <option value="year">Calendar year</option>
+            <option value="range">Custom date range</option>
+          </select>
+        </div>
+        <fieldset id="year-fields">
+          <div class="field">
+            <label for="year">Calendar year</label>
+            <input id="year" type="text" inputmode="numeric" pattern="[0-9]{4}" value="<?= currentYear ?>" required>
+          </div>
+        </fieldset>
+        <fieldset id="range-fields" hidden disabled>
+          <div class="field">
+            <label for="from">From</label>
+            <input id="from" type="date" required>
+          </div>
+          <div class="field">
+            <label for="through">Through</label>
+            <input id="through" type="date" required>
+          </div>
+        </fieldset>
+        <div class="field">
+          <label for="destination">Destination sheet</label>
+          <select id="destination">
+            <option value="new" selected>Create a new sheet</option>
+            <? for (const sheet of sheets) { ?>
+              <option value="<?= sheet.id ?>"><?= sheet.name ?></option>
+            <? } ?>
+          </select>
+        </div>
+      </fieldset>
+      <p>Uses the email date in <?= timeZone ?>. Both dates are included.</p>
+      <div class="actions">
+        <button id="close" type="button">Close</button>
+        <button id="import" type="submit">Import</button>
+      </div>
+      <p id="status" role="status" aria-atomic="true"></p>
+    </form>
+    <script>
+      const form = document.getElementById('import-form');
+      const filters = document.getElementById('filters');
+      const mode = document.getElementById('mode');
+      const yearFields = document.getElementById('year-fields');
+      const rangeFields = document.getElementById('range-fields');
+      const year = document.getElementById('year');
+      const from = document.getElementById('from');
+      const through = document.getElementById('through');
+      const destination = document.getElementById('destination');
+      const importButton = document.getElementById('import');
+      const closeButton = document.getElementById('close');
+      const statusMessage = document.getElementById('status');
+
+      mode.addEventListener('change', () => {
+        const customRange = mode.value === 'range';
+        yearFields.hidden = yearFields.disabled = customRange;
+        rangeFields.hidden = rangeFields.disabled = !customRange;
+        statusMessage.textContent = '';
+      });
+
+      closeButton.addEventListener('click', () => google.script.host.close());
+
+      function setImporting(importing) {
+        filters.disabled = importing;
+        importButton.disabled = importing;
+        closeButton.disabled = importing;
+      }
+
+      form.addEventListener('submit', event => {
+        event.preventDefault();
+        if (importButton.disabled) {
+          return;
+        }
+        const selection = mode.value === 'year'
+          ? { mode: 'year', year: year.value }
+          : { mode: 'range', from: from.value, through: through.value };
+        selection.sheetId = destination.value;
+
+        setImporting(true);
+        statusMessage.textContent = 'Importing parking receipts…';
+        google.script.run
+          .withSuccessHandler(({ count, sheetId, sheetName }) => {
+            if (count === 0) {
+              statusMessage.textContent = 'No matching receipts found.';
+            } else {
+              const receipts = count === 1 ? '1 receipt' : `${count} receipts`;
+              statusMessage.textContent = `Imported ${receipts} into ${sheetName}.`;
+              if (selection.sheetId === 'new') {
+                destination.add(new Option(sheetName, String(sheetId)));
+              }
+            }
+            setImporting(false);
+          })
+          .withFailureHandler(error => {
+            statusMessage.textContent = error.message || 'The import failed. Please try again.';
+            setImporting(false);
+          })
+          .getParkingData(selection);
+      });
+    </script>
+  </body>
+</html>

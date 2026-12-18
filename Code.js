@@ -1,52 +1,124 @@
 function onOpen() {
   var ui = SpreadsheetApp.getUi();
   ui.createMenu('Parking Records')
-      .addItem('Map Parking Data', 'getParkingData')
+      .addItem('Map Parking Data', 'showImportDialog')
       .addToUi();
 }
 
-function getParkingData() {
+function showImportDialog() {
+  const template = HtmlService.createTemplateFromFile('ImportDialog');
+  template.timeZone = Session.getScriptTimeZone();
+  template.currentYear = Utilities.formatDate(new Date(), template.timeZone, 'yyyy');
+  template.sheets = SpreadsheetApp.getActiveSpreadsheet().getSheets()
+    .filter(sheet => sheet.getType() === SpreadsheetApp.SheetType.GRID)
+    .map(sheet => ({ id: sheet.getSheetId(), name: sheet.getName() }));
+  const dialog = template.evaluate().setWidth(380).setHeight(440);
+  SpreadsheetApp.getUi().showModalDialog(dialog, 'Import parking receipts');
+}
 
-  //get threads from 2024 that correspond to 'subject:parking receipt - park chicago'
+function getParkingData(selection) {
+  const { from, through } = getImportDates_(selection);
+  const { sheetId } = selection;
+  const createNewSheet = sheetId === 'new';
+  if (!createNewSheet && (
+    typeof sheetId !== 'string' || !/^\d+$/.test(sheetId) || !Number.isSafeInteger(Number(sheetId))
+  )) {
+    throw new Error('Choose a destination sheet.');
+  }
 
-  let searchYear = 2025;
-  var gThreads = GmailApp.search('subject:"Parking Receipt - ParkChicago"', 0, 200);
+  const timeZone = Session.getScriptTimeZone();
+  const query = 'subject:"Parking Receipt - ParkChicago"';
+  const pageSize = 200;
+  const rows = [];
 
-  var messages = [];
-
-  for(let t = 0; t < gThreads.length; t++) {
-    let msgs = gThreads[t].getMessages();
-
-    for(let m = 0; m < msgs.length; m++) {
-      if(msgs[m].getDate().getFullYear() == searchYear) {
-        messages.push(parseMsg(msgs[m].getBody()));
-        console.log(messages[messages.length - 1]);
-      } else if (msgs[m].getDate().getFullYear() < searchYear) {
-        t = gThreads.length //terminate loop
+  for (let offset = 0; ; offset += pageSize) {
+    const threads = GmailApp.search(query, offset, pageSize);
+    for (const thread of threads) {
+      for (const message of thread.getMessages()) {
+        const date = Utilities.formatDate(message.getDate(), timeZone, 'yyyy-MM-dd');
+        if (date >= from && date <= through) {
+          const receipt = parseMessage(message.getBody());
+          console.log(receipt);
+          rows.push([receipt.start, receipt.end, receipt.zone, receipt.location, receipt.total]);
+        }
       }
+    }
+    if (threads.length < pageSize) {
+      break;
     }
   }
 
-  var sheet = SpreadsheetApp.getActiveSpreadsheet().getSheetByName("Parking Data");
-  var currentRow = sheet.getLastRow() + 1;
-
-  for(let i = 0; i < messages.length; i++) {
-    sheet.getRange(currentRow, 1).setValue(messages[i].start);
-
-    sheet.getRange(currentRow, 2).setValue(messages[i].end);
-
-    sheet.getRange(currentRow, 3).setValue(messages[i].zone);
-
-    sheet.getRange(currentRow, 4).setValue(messages[i].location);
-
-    sheet.getRange(currentRow, 5).setValue(messages[i].total);
-
-    currentRow++;
+  if (rows.length === 0) {
+    return { count: 0 };
   }
 
+  const spreadsheet = SpreadsheetApp.getActiveSpreadsheet();
+  const lock = LockService.getDocumentLock();
+  lock.waitLock(30000);
+  try {
+    const sheet = createNewSheet ? createParkingSheet_(spreadsheet) : spreadsheet.getSheetById(Number(sheetId));
+    if (!sheet || sheet.getType() !== SpreadsheetApp.SheetType.GRID) {
+      throw new Error('The destination sheet is unavailable. Reopen the dialog to choose another sheet.');
+    }
+
+    const headers = ['Start', 'End', 'Zone Number', 'Location', 'Total Fee'];
+    const values = createNewSheet ? [headers, ...rows] : rows;
+    const lastRow = sheet.getLastRow();
+    const maxRows = sheet.getMaxRows();
+    const maxColumns = sheet.getMaxColumns();
+    const extraRows = lastRow + values.length - maxRows;
+    if (extraRows > 0) {
+      sheet.insertRowsAfter(maxRows, extraRows);
+    }
+    if (maxColumns < headers.length) {
+      sheet.insertColumnsAfter(maxColumns, headers.length - maxColumns);
+    }
+    sheet.getRange(lastRow + 1, 1, values.length, headers.length).setValues(values);
+    SpreadsheetApp.flush();
+    return { count: rows.length, sheetId: sheet.getSheetId(), sheetName: sheet.getName() };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
-function parseMsg(body) {
+function createParkingSheet_(spreadsheet) {
+  const sheets = spreadsheet.getSheets();
+  const names = new Set(sheets.map(sheet => sheet.getName().toLowerCase()));
+  const baseName = 'Parking Data';
+  let name = baseName;
+  for (let number = 2; names.has(name.toLowerCase()); number++) {
+    name = `${baseName} ${number}`;
+  }
+  return spreadsheet.insertSheet(name, sheets.length);
+}
+
+function getImportDates_(selection) {
+  if (selection?.mode === 'year') {
+    const { year } = selection;
+    if (typeof year !== 'string' || !/^(?!0000)\d{4}$/.test(year)) {
+      throw new Error('Enter a valid four-digit calendar year.');
+    }
+    return { from: `${year}-01-01`, through: `${year}-12-31` };
+  }
+  if (selection?.mode !== 'range') {
+    throw new Error('Choose a calendar year or a custom date range.');
+  }
+  const { from, through } = selection;
+  if (!isCalendarDate_(from) || !isCalendarDate_(through) || from > through) {
+    throw new Error('Enter valid dates with From on or before Through.');
+  }
+  return { from, through };
+}
+
+function isCalendarDate_(value) {
+  if (typeof value !== 'string' || !/^(?!0000)\d{4}-\d{2}-\d{2}$/.test(value)) {
+    return false;
+  }
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+function parseMessage(body) {
   let parsePointer = 0;
   let parkingData = {};
 

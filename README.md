@@ -7,14 +7,16 @@
 The importer lives in [`Code.js`](Code.js) and runs as a Google Apps Script bound to a single spreadsheet.
 
 1. `onOpen` adds **Parking Records → Map Parking Data** when an editor opens the spreadsheet.
-2. `getParkingData` runs when an editor selects that menu item. It uses `GmailApp` to search the editor’s Gmail for `subject:"Parking Receipt - ParkChicago"` and selects messages by their email date. `searchYear` defaults to `2025`.
-3. `parseMsg` extracts five fields from the HTML body. `getParkingData` uses `SpreadsheetApp` to append them after the last populated row in the `Parking Data` tab, in columns A–E.
+2. The menu opens [`ImportDialog.html`](ImportDialog.html). Choose a calendar year, which defaults to the current year, or enter **From** and **Through** dates. Both dates are included and use the email date in the Apps Script project’s time zone.
+3. `getParkingData` searches the editor’s Gmail for `subject:"Parking Receipt - ParkChicago"` page by page and filters the messages by date. `parseMessage` extracts five fields from each HTML body. The importer writes them to columns A–E in the destination sheet.
+
+The destination defaults to **Create a new sheet**. When receipts are found, the importer creates `Parking Data` (or `Parking Data 2`, `Parking Data 3`, and so on) with column headers. Choose an existing sheet to append below its last populated row.
 
 ## Setup and deployment
 
-1. Use a Google account with edit access to the target spreadsheet and ParkChicago receipts in Gmail. Create a tab named `Parking Data`. Add `Start`, `End`, `Zone Number`, `Location`, and `Total Fee` in A1–E1 if you want headers.
-2. From the spreadsheet, open **Extensions → Apps Script**. Paste the contents of `Code.js` into the script editor and save. Use the V8 runtime and set the Apps Script and spreadsheet time zones to `America/Chicago` for Chicago-local filtering and display. Change `searchYear` in the script if you want a different email year. [Bound scripts](https://developers.google.com/apps-script/guides/bound) · [Apps Script project settings](https://developers.google.com/apps-script/guides/projects) · [Script and spreadsheet time zones](https://developers.google.com/apps-script/reference/base/session#getScriptTimeZone())
-3. Reload the spreadsheet and select **Parking Records → Map Parking Data**. Grant Gmail and Sheets access when prompted on first use. After the import runs, check the `Parking Data` tab for new rows. [Google Apps Script authorization](https://developers.google.com/apps-script/guides/services/authorization)
+1. Use a Google account with edit access to the target spreadsheet and ParkChicago receipts in Gmail.
+2. From the spreadsheet, open **Extensions → Apps Script**. Paste `Code.js` into a script file. Add an HTML file named `ImportDialog` and paste in `ImportDialog.html`. Save the project, use the V8 runtime, and set the Apps Script and spreadsheet time zones to `America/Chicago` for Chicago-local filtering and display. [Bound scripts](https://developers.google.com/apps-script/guides/bound) · [Apps Script project settings](https://developers.google.com/apps-script/guides/projects) · [Script and spreadsheet time zones](https://developers.google.com/apps-script/reference/base/session#getScriptTimeZone())
+3. Reload the spreadsheet and select **Parking Records → Map Parking Data**. Grant Gmail and Sheets access when prompted on first use. Choose the import period and destination, then select **Import**. The dialog shows how many receipts were added and where. [Google Apps Script authorization](https://developers.google.com/apps-script/guides/services/authorization)
 
 Saving the bound script is sufficient to run it from the menu. There is no separate versioned deployment or installable trigger to configure. Each spreadsheet needs its own bound copy. [Bound scripts](https://developers.google.com/apps-script/guides/bound) · [Apps Script deployments](https://developers.google.com/apps-script/concepts/deployments)
 
@@ -31,7 +33,7 @@ Apps Script detects scopes from the code by default. Check **Overview → Projec
 
 ## Example
 
-This fictional email has the subject `Parking Receipt - ParkChicago` and a message date of February 14, 2025. Its HTML body contains the following excerpt.
+An import for calendar year `2025` includes this fictional email with the subject `Parking Receipt - ParkChicago` and a message date of February 14, 2025. Its HTML body contains the following excerpt.
 
 ```html
 <div>Zone Number: 123456</div>
@@ -49,7 +51,7 @@ The resulting row is shown in Chicago local time. The script writes the start an
 
 ## Current limitations
 
-- Each run searches at most 200 Gmail threads, with no pagination. An email dated before `searchYear` stops the scan after its thread, so some receipts for the target year can be missed.
 - The Gmail query matches threads. Within each thread the script checks message dates only, so replies or other non-receipt messages can reach the parser.
+- The importer scans matching threads across all years. Large mailboxes can reach the Apps Script execution limit.
 - The parser expects exact ParkChicago labels, a six-character zone number, and 26-character timestamps. Missing fields or changes to the receipt HTML can produce incorrect values or an import error.
 - Rerunning the import can append duplicate rows. The script logs parsed receipt fields in Apps Script execution logs.
